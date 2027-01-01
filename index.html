@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="theme-color" content="#0f172a" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="manifest" href="manifest.json" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<title>AeroMiasto 3D — FPV & Shahed</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; touch-action: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0f172a; font-family: system-ui, -apple-system, sans-serif; color: #f8fafc; }
+  #game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* Start Screen */
+  #start-screen {
+    position: fixed; inset: 0; z-index: 50;
+    background: radial-gradient(circle at center, rgba(15,23,42,0.88), rgba(2,6,23,0.97));
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; text-align: center;
+  }
+  #start-screen h1 { font-size: clamp(28px, 6vw, 46px); letter-spacing: 2px; color: #ef4444; text-shadow: 0 0 20px rgba(239,68,68,0.5); }
+  #start-screen p { color: #cbd5e1; max-width: 480px; font-size: 14px; }
+  .mode-grid { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin: 8px 0; }
+  .mode-card {
+    background: rgba(30,41,59,0.9); border: 2px solid #334155; border-radius: 14px;
+    padding: 14px 18px; width: 220px; cursor: pointer; transition: 0.2s; color: #f8fafc;
+  }
+  .mode-card.active { border-color: #ef4444; background: rgba(127,29,29,0.35); box-shadow: 0 0 16px rgba(239,68,68,0.35); }
+  .mode-card.locked { opacity: 0.6; cursor: not-allowed; }
+  .mode-card h3 { font-size: 16px; margin-bottom: 6px; }
+  .mode-card small { font-size: 12px; color: #94a3b8; display: block; }
+  #btn-start {
+    background: linear-gradient(135deg, #ef4444, #b91c1c); color: #fff; border: none;
+    padding: 14px 36px; border-radius: 999px; font-size: 18px; font-weight: 800;
+    cursor: pointer; letter-spacing: 1px; box-shadow: 0 6px 24px rgba(239,68,68,0.45);
+  }
+  #btn-install {
+    display: none; background: #0ea5e9; color: #fff; border: none;
+    padding: 10px 22px; border-radius: 999px; font-size: 14px; font-weight: 700; cursor: pointer;
+  }
+
+  /* HUD */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 20; display: none; }
+  #top-bar {
+    position: absolute; top: 10px; left: 10px; right: 10px;
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .hud-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    background: rgba(15,23,42,0.72); border: 1px solid rgba(148,163,184,0.35);
+    backdrop-filter: blur(6px); padding: 6px 12px; border-radius: 10px; font-size: 13px; font-weight: 700;
+  }
+  .hud-btn {
+    pointer-events: auto; cursor: pointer; background: rgba(30,41,59,0.85); color: #f8fafc;
+    border: 1px solid rgba(148,163,184,0.45); padding: 6px 11px; border-radius: 10px; font-size: 13px; font-weight: 700;
+  }
+  #hp-wrap { width: 90px; height: 10px; background: #334155; border-radius: 6px; overflow: hidden; display: inline-block; vertical-align: middle; margin-left: 6px; }
+  #hp-fill { width: 100%; height: 100%; background: #22c55e; transition: width 0.15s; }
+
+  /* Crosshair & FPV Overlay */
+  #crosshair {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 34px; height: 34px; border: 2px solid rgba(239,68,68,0.8); border-radius: 50%;
+  }
+  #crosshair::before, #crosshair::after { content: ''; position: absolute; background: rgba(239,68,68,0.8); }
+  #crosshair::before { left: 50%; top: -8px; width: 2px; height: 46px; transform: translateX(-50%); }
+  #crosshair::after { top: 50%; left: -8px; height: 2px; width: 46px; transform: translateY(-50%); }
+
+  #static-overlay {
+    position: fixed; inset: 0; z-index: 35; pointer-events: none; opacity: 0;
+    background: repeating-linear-gradient(0deg, rgba(255,255,255,0.12) 0px, rgba(0,0,0,0.4) 2px, rgba(255,255,255,0.12) 4px);
+    display: flex; align-items: center; justify-content: center; font-size: 32px; font-weight: 900; color: #ef4444; letter-spacing: 3px;
+    transition: opacity 0.15s;
+  }
+  #toast {
+    position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 40;
+    background: rgba(15,23,42,0.92); border: 2px solid #f59e0b; color: #fef08a;
+    padding: 8px 18px; border-radius: 999px; font-size: 14px; font-weight: 800; display: none;
+  }
+
+  /* Touch Joysticks */
+  .joy-zone {
+    pointer-events: auto; position: absolute; bottom: 18px; width: 120px; height: 120px;
+    border-radius: 50%; background: rgba(15,23,42,0.4); border: 2px solid rgba(255,255,255,0.28);
+  }
+  #joy-left { left: 18px; }
+  #joy-right { right: 18px; }
+  .joy-knob {
+    position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px;
+    border-radius: 50%; background: rgba(239,68,68,0.75); border: 2px solid #fff;
+  }
+  .joy-label {
+    position: absolute; bottom: -18px; width: 100%; text-align: center; font-size: 10px; color: #cbd5e1;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="game-canvas"></canvas>
+<div id="static-overlay">NO SIGNAL</div>
+<div id="toast"></div>
+
+<div id="start-screen">
+  <h1>AEROMIASTO 3D</h1>
+  <p>Niszcz czołgi <strong>T-72B3</strong> (+400 pkt) oraz piechotę (+100 pkt). Budynki i ziemia ulegają trwałym zniszczeniom!</p>
+  <div class="mode-grid">
+    <div class="mode-card active" id="card-fpv">
+      <h3>FPV Kamikadze</h3>
+      <small>Quadcopter z głowicą RPG</small>
+      <small>Dostępny od razu</small>
+    </div>
+    <div class="mode-card locked" id="card-shahed">
+      <h3>Shahed Delta</h3>
+      <small>Szybki, potężna eksplozja</small>
+      <small id="shahed-lock-label">🔒 0 / 1000 pkt</small>
+    </div>
+  </div>
+  <button id="btn-start">START — ROZPOCZNIJ LOT</button>
+  <button id="btn-install">⬇ ZAINSTALUJ APLIKACJĘ</button>
+</div>
+
+<div id="hud">
+  <div id="top-bar">
+    <div class="hud-group">
+      <div class="pill" id="hud-score">PKT: 0</div>
+      <div class="pill">HP <span id="hp-wrap"><span id="hp-fill"></span></span></div>
+      <div class="pill" id="hud-mode">TRYB: FPV</div>
+    </div>
+    <div class="hud-group">
+      <button class="hud-btn" id="btn-switch">⇄ Tryb</button>
+      <button class="hud-btn" id="btn-reset">↺ Reset</button>
+      <button class="hud-btn" id="btn-mute">🔊</button>
+    </div>
+  </div>
+  <div id="crosshair"></div>
+  <div class="joy-zone" id="joy-left"><div class="joy-knob" id="knob-left"></div><div class="joy-label">LOT / PRZÓD</div></div>
+  <div class="joy-zone" id="joy-right"><div class="joy-knob" id="knob-right"></div><div class="joy-label">OBRÓT / WYS.</div></div>
+</div>
+
+<script>
+// PWA Install & Service Worker
+let deferredPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  document.getElementById('btn-install').style.display = 'inline-block';
+});
+document.getElementById('btn-install').addEventListener('click', async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null;
+  document.getElementById('btn-install').style.display = 'none';
+});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
+// State
+const SHAHED_UNLOCK = 1000;
+let score = parseInt(localStorage.getItem('aero_score') || '0', 10) || 0;
+let shahedUnlocked = localStorage.getItem('aero_shahed') === '1' || score >= SHAHED_UNLOCK;
+let currentMode = 'fpv'; // 'fpv' | 'shahed'
+let gameStarted = false;
+let muted = false;
+let hp = 100;
+let respawnTimer = 0;
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.display = 'none'; }, 2600);
+}
+
+function updateUI() {
+  document.getElementById('hud-score').textContent = 'PKT: ' + score;
+  document.getElementById('hud-mode').textContent = 'TRYB: ' + (currentMode === 'fpv' ? 'FPV' : 'SHAHED');
+  const hpFill = document.getElementById('hp-fill');
+  hpFill.style.width = Math.max(0, hp) + '%';
+  hpFill.style.background = hp > 50 ? '#22c55e' : hp > 25 ? '#f59e0b' : '#ef4444';
+
+  const cardShahed = document.getElementById('card-shahed');
+  const lockLbl = document.getElementById('shahed-lock-label');
+  if (shahedUnlocked) {
+    cardShahed.classList.remove('locked');
+    lockLbl.textContent = '✅ Odblokowany!';
+  } else {
+    cardShahed.classList.add('locked');
+    lockLbl.textContent = '🔒 ' + score + ' / ' + SHAHED_UNLOCK + ' pkt';
+  }
+  document.getElementById('card-fpv').classList.toggle('active', currentMode === 'fpv');
+  document.getElementById('card-shahed').classList.toggle('active', currentMode === 'shahed');
+}
+
+function addScore(pts) {
+  score += pts;
+  localStorage.setItem('aero_score', String(score));
+  if (!shahedUnlocked && score >= SHAHED_UNLOCK) {
+    shahedUnlocked = true;
+    localStorage.setItem('aero_shahed', '1');
+    showToast('🎉 ODBLOKOWANO DRONA SHAHED!');
+  }
+  updateUI();
+}
+
+// Audio (Web Audio API in try/catch)
+let audioCtx = null, engineOsc = null, engineGain = null;
+function initAudio() {
+  try {
+    if (audioCtx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = new AC();
+    engineOsc = audioCtx.createOscillator();
+    engineGain = audioCtx.createGain();
+    engineOsc.type = 'sawtooth';
+    engineOsc.frequency.value = 110;
+    engineGain.gain.value = 0.0;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 420;
+    engineOsc.connect(filter);
+    filter.connect(engineGain);
+    engineGain.connect(audioCtx.destination);
+    engineOsc.start();
+  } catch (e) {}
+}
+function playExplosion(big) {
+  if (muted || !audioCtx) return;
+  try {
+    const dur = big ? 0.9 : 0.45;
+    const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * dur, audioCtx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * 0.28));
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    const f = audioCtx.createBiquadFilter();
+    f.type = 'lowpass'; f.frequency.value = big ? 260 : 520;
+    const g = audioCtx.createGain(); g.gain.value = big ? 0.55 : 0.35;
+    src.connect(f); f.connect(g); g.connect(audioCtx.destination);
+    src.start();
+  } catch (e) {}
+}
+function playShot() {
+  if (muted || !audioCtx) return;
+  try {
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'square'; o.frequency.setValueAtTime(520, audioCtx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(90, audioCtx.currentTime + 0.07);
+    g.gain.setValueAtTime(0.08, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.07);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + 0.08);
+  } catch (e) {}
+}
+
+// Three.js Scene
+const canvas = document.getElementById('game-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0x87ceeb, 80, 290);
+
+const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.2, 400);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.85));
+const sun = new THREE.DirectionalLight(0xfffbeb, 0.9);
+sun.position.set(60, 120, 40);
+scene.add(sun);
+
+// Ground & Roads
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(420, 420),
+  new THREE.MeshLambertMaterial({ color: 0x3f6212 })
+);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+const roadMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+[-60, 0, 60].forEach(pos => {
+  const rx = new THREE.Mesh(new THREE.PlaneGeometry(360, 12), roadMat);
+  rx.rotation.x = -Math.PI / 2; rx.position.set(0, 0.04, pos); scene.add(rx);
+  const rz = new THREE.Mesh(new THREE.PlaneGeometry(12, 360), roadMat);
+  rz.rotation.x = -Math.PI / 2; rz.position.set(pos, 0.04, 0); scene.add(rz);
+});
+
+// Buildings with AABB collisions
+const buildings = [];
+const bColors = [0x94a3b8, 0x64748b, 0x475569, 0xd6d3d1, 0xfca5a5, 0x93c5fd, 0xfde68a];
+for (let gx = -110; gx <= 110; gx += 30) {
+  for (let gz = -110; gz <= 110; gz += 30) {
+    if (Math.abs(gx) < 16 || Math.abs(gz) < 16 || Math.abs(Math.abs(gx) - 60) < 12 || Math.abs(Math.abs(gz) - 60) < 12) continue;
+    if (Math.random() < 0.2) continue;
+    const w = 10 + Math.random() * 8;
+    const d = 10 + Math.random() * 8;
+    const h = 14 + Math.random() * 34;
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, d),
+      new THREE.MeshLambertMaterial({ color: bColors[Math.floor(Math.random() * bColors.length)] })
+    );
+    mesh.position.set(gx, h / 2, gz);
+    scene.add(mesh);
+    buildings.push({ minX: gx - w / 2, maxX: gx + w / 2, minZ: gz - d / 2, maxZ: gz + d / 2, maxY: h });
+  }
+}
+
+// Damage marks (craters & wall blast holes)
+const damageMarks = [];
+const particles = [];
+const tracers = [];
+
+function createDamageMark(pos, normal, size) {
+  const g = new THREE.Group();
+  const crater = new THREE.Mesh(
+    new THREE.CircleGeometry(size, 12),
+    new THREE.MeshBasicMaterial({ color: 0x111827, side: THREE.DoubleSide })
+  );
+  const rim = new THREE.Mesh(
+    new THREE.RingGeometry(size * 0.85, size * 1.25, 12),
+    new THREE.MeshBasicMaterial({ color: 0x44403c, side: THREE.DoubleSide })
+  );
+  rim.position.z = 0.02;
+  g.add(crater, rim);
+  g.position.copy(pos).addScaledVector(normal, 0.12);
+  g.lookAt(g.position.clone().add(normal));
+  scene.add(g);
+  damageMarks.push(g);
+}
+
+function resetTerrainDamage() {
+  while (damageMarks.length) scene.remove(damageMarks.pop());
+  showToast('↺ Zniszczenia terenu zresetowane');
+}
+
+function spawnExplosion(pos, big) {
+  playExplosion(big);
+  const count = big ? 28 : 14;
+  for (let i = 0; i < count; i++) {
+    const m = new THREE.Mesh(
+      new THREE.SphereGeometry(big ? 1.1 : 0.55, 6, 6),
+      new THREE.MeshBasicMaterial({ color: i % 3 === 0 ? 0xfef08a : i % 3 === 1 ? 0xf97316 : 0x334155 })
+    );
+    m.position.copy(pos);
+    const v = new THREE.Vector3((Math.random() - 0.5) * (big ? 28 : 14), Math.random() * (big ? 18 : 10), (Math.random() - 0.5) * (big ? 28 : 14));
+    scene.add(m);
+    particles.push({ mesh: m, vel: v, life: big ? 1.3 : 0.75 });
+  }
+}
+
+// Drones
+function buildFPV() {
+  const g = new THREE.Group();
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.9), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+  g.add(frame);
+  const bat = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.25, 0.7), new THREE.MeshLambertMaterial({ color: 0x2563eb }));
+  bat.position.y = 0.2; g.add(bat);
+  const rpg = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.1, 8), new THREE.MeshLambertMaterial({ color: 0x713f12 }));
+  rpg.rotation.x = -Math.PI / 2; rpg.position.set(0, -0.22, -0.3); g.add(rpg);
+  const rotors = [];
+  [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]].forEach(([x, z]) => {
+    const r = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.03, 0.08), new THREE.MeshBasicMaterial({ color: 0x94a3b8 }));
+    r.position.set(x, 0.14, z); g.add(r); rotors.push(r);
+  });
+  g.userData.rotors = rotors;
+  return g;
+}
+
+function buildShahed() {
+  const g = new THREE.Group();
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 2.2); shape.lineTo(1.8, -1.6); shape.lineTo(-1.8, -1.6); shape.closePath();
+  const wing = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.18, bevelEnabled: false }), new THREE.MeshLambertMaterial({ color: 0xd1d5db }));
+  wing.rotation.x = -Math.PI / 2; wing.position.y = -0.09; g.add(wing);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 3.0, 10), new THREE.MeshLambertMaterial({ color: 0x9ca3af }));
+  body.rotation.x = Math.PI / 2; body.position.z = 0.1; g.add(body);
+  const prop = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 0.06), new THREE.MeshBasicMaterial({ color: 0x111827 }));
+  prop.position.z = 1.75; g.add(prop);
+  g.userData.rotors = [prop];
+  return g;
+}
+
+const fpvMesh = buildFPV();
+const shahedMesh = buildShahed();
+shahedMesh.visible = false;
+scene.add(fpvMesh, shahedMesh);
+
+const dronePos = new THREE.Vector3(0, 14, 40);
+let yaw = 0, pitch = 0;
+
+// T-72B3 Tanks
+const tanks = [];
+function buildT72() {
+  const g = new THREE.Group();
+  const green = new THREE.MeshLambertMaterial({ color: 0x3f4f32 });
+  const dark = new THREE.MeshLambertMaterial({ color: 0x1f2937 });
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.0, 5.6), green);
+  hull.position.y = 0.9; g.add(hull);
+  [-1.7, 1.7].forEach(x => {
+    const tr = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 5.8), dark);
+    tr.position.set(x, 0.45, 0); g.add(tr);
+  });
+  const turret = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.45, 0.75, 10), green);
+  turret.position.set(0, 1.75, 0.1); g.add(turret);
+  const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 4.2, 8), green);
+  gun.rotation.x = Math.PI / 2; gun.position.set(0, 1.8, -2.5); g.add(gun);
+  const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.45), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+  marker.position.y = 3.6; g.add(marker);
+  return g;
+}
+[[-60, 0, 1, 0], [60, 0, -1, 0], [0, -60, 0, 1], [0, 60, 0, -1]].forEach(([x, z, dx, dz]) => {
+  const m = buildT72();
+  m.position.set(x, 0, z);
+  scene.add(m);
+  tanks.push({ mesh: m, dirX: dx, dirZ: dz, speed: 5 + Math.random() * 2 });
+});
+
+// Soldiers
+const soldiers = [];
+function buildSoldier(shooter) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 1.3, 8), new THREE.MeshLambertMaterial({ color: shooter ? 0x7c2d12 : 0x365314 }));
+  body.position.y = 0.65; g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 8), new THREE.MeshLambertMaterial({ color: 0xfde68a }));
+  head.position.y = 1.55; g.add(head);
+  const marker = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.55, 6), new THREE.MeshBasicMaterial({ color: shooter ? 0xf97316 : 0xef4444 }));
+  marker.rotation.x = Math.PI; marker.position.y = 2.6; g.add(marker);
+  return g;
+}
+for (let i = 0; i < 14; i++) {
+  const shooter = i % 3 === 0;
+  const m = buildSoldier(shooter);
+  m.position.set((Math.random() - 0.5) * 160, 0, (Math.random() - 0.5) * 160);
+  scene.add(m);
+  soldiers.push({ mesh: m, shooter, cooldown: Math.random() * 2 });
+}
+
+// Controls (Keyboard + Touch Joysticks)
+const keys = {};
+window.addEventListener('keydown', e => keys[e.code] = true);
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+function bindJoystick(zoneId, knobId, out) {
+  const zone = document.getElementById(zoneId);
+  const knob = document.getElementById(knobId);
+  let activeId = null;
+  function update(clientX, clientY) {
+    const r = zone.getBoundingClientRect();
+    const max = r.width * 0.4;
+    let dx = clientX - (r.left + r.width / 2);
+    let dy = clientY - (r.top + r.height / 2);
+    const len = Math.hypot(dx, dy);
+    if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+    out.x = dx / max; out.y = dy / max;
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+  }
+  zone.addEventListener('touchstart', e => { e.preventDefault(); activeId = e.changedTouches[0].identifier; update(e.changedTouches[0].clientX, e.changedTouches[0].clientY); });
+  zone.addEventListener('touchmove', e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) if (t.identifier === activeId) update(t.clientX, t.clientY);
+  });
+  const end = () => { activeId = null; out.x = 0; out.y = 0; knob.style.transform = 'translate(0px,0px)'; };
+  zone.addEventListener('touchend', end);
+  zone.addEventListener('touchcancel', end);
+}
+const joyL = { x: 0, y: 0 }, joyR = { x: 0, y: 0 };
+bindJoystick('joy-left', 'knob-left', joyL);
+bindJoystick('joy-right', 'knob-right', joyR);
+
+function triggerCrash(pos, normal, isBig) {
+  spawnExplosion(pos, isBig);
+  createDamageMark(pos, normal, isBig ? 4.8 : 2.2);
+  respawnTimer = 1.4;
+  document.getElementById('static-overlay').style.opacity = '1';
+  setTimeout(() => { document.getElementById('static-overlay').style.opacity = '0'; }, 900);
+
+  const blastR = isBig ? 18 : 7;
+  tanks.forEach(t => {
+    if (t.mesh.position.distanceTo(pos) < blastR + 3) {
+      addScore(400);
+      showToast('💥 T-72B3 ZNISZCZONY! +400 pkt');
+      t.mesh.position.set((Math.random() - 0.5) * 140, 0, (Math.random() > 0.5 ? 60 : -60));
+    }
+  });
+  soldiers.forEach(s => {
+    if (s.mesh.position.distanceTo(pos) < blastR) {
+      addScore(100);
+      s.mesh.position.set((Math.random() - 0.5) * 160, 0, (Math.random() - 0.5) * 160);
+    }
+  });
+}
+
+function respawnDrone() {
+  dronePos.set((Math.random() - 0.5) * 20, 18, 55);
+  yaw = 0; pitch = 0; hp = 100;
+  updateUI();
+}
+
+// Buttons
+document.getElementById('card-fpv').addEventListener('click', () => { currentMode = 'fpv'; updateUI(); });
+document.getElementById('card-shahed').addEventListener('click', () => {
+  if (!shahedUnlocked) { showToast('🔒 Zdobądź ' + SHAHED_UNLOCK + ' pkt!'); return; }
+  currentMode = 'shahed'; updateUI();
+});
+document.getElementById('btn-start').addEventListener('click', () => {
+  initAudio();
+  gameStarted = true;
+  document.getElementById('start-screen').style.display = 'none';
+  document.getElementById('hud').style.display = 'block';
+  fpvMesh.visible = currentMode === 'fpv';
+  shahedMesh.visible = currentMode === 'shahed';
+  respawnDrone();
+});
+document.getElementById('btn-switch').addEventListener('click', () => {
+  if (currentMode === 'fpv') {
+    if (!shahedUnlocked) { showToast('🔒 Shahed wymaga ' + SHAHED_UNLOCK + ' pkt!'); return; }
+    currentMode = 'shahed';
+  } else currentMode = 'fpv';
+  fpvMesh.visible = currentMode === 'fpv';
+  shahedMesh.visible = currentMode === 'shahed';
+  updateUI();
+});
+document.getElementById('btn-reset').addEventListener('click', resetTerrainDamage);
+document.getElementById('btn-mute').addEventListener('click', () => {
+  muted = !muted;
+  document.getElementById('btn-mute').textContent = muted ? '🔇' : '🔊';
+  if (engineGain) engineGain.gain.value = muted ? 0 : 0.04;
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Main Loop
+let last = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+
+  // Move tanks
+  tanks.forEach(t => {
+    t.mesh.position.x += t.dirX * t.speed * dt;
+    t.mesh.position.z += t.dirZ * t.speed * dt;
+    if (Math.abs(t.mesh.position.x) > 150) t.dirX *= -1;
+    if (Math.abs(t.mesh.position.z) > 150) t.dirZ *= -1;
+    t.mesh.rotation.y = Math.atan2(t.dirX, t.dirZ) + Math.PI;
+  });
+
+  // Update particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= dt;
+    p.mesh.position.addScaledVector(p.vel, dt);
+    p.vel.y -= 18 * dt;
+    p.mesh.scale.setScalar(Math.max(0.01, p.life));
+    if (p.life <= 0) { scene.remove(p.mesh); particles.splice(i, 1); }
+  }
+
+  // Update tracers
+  for (let i = tracers.length - 1; i >= 0; i--) {
+    const tr = tracers[i];
+    tr.life -= dt;
+    tr.mesh.position.addScaledVector(tr.vel, dt);
+    if (tr.mesh.position.distanceTo(dronePos) < 1.6 && respawnTimer <= 0 && gameStarted) {
+      hp -= 12; updateUI();
+      scene.remove(tr.mesh); tracers.splice(i, 1);
+      if (hp <= 0) triggerCrash(dronePos.clone(), new THREE.Vector3(0, 1, 0), currentMode === 'shahed');
+      continue;
+    }
+    if (tr.life <= 0) { scene.remove(tr.mesh); tracers.splice(i, 1); }
+  }
+
+  if (gameStarted) {
+    if (respawnTimer > 0) {
+      respawnTimer -= dt;
+      if (engineGain) engineGain.gain.value = 0;
+      if (respawnTimer <= 0) respawnDrone();
+    } else {
+      const isShahed = currentMode === 'shahed';
+      const moveZ = (keys['KeyW'] ? -1 : 0) + (keys['KeyS'] ? 1 : 0) + joyL.y;
+      const moveX = (keys['KeyD'] ? 1 : 0) + (keys['KeyA'] ? -1 : 0) + joyL.x;
+      const turn = (keys['ArrowLeft'] ? 1 : 0) + (keys['ArrowRight'] ? -1 : 0) - joyR.x;
+      const alt = (keys['Space'] || keys['ArrowUp'] ? 1 : 0) + (keys['ShiftLeft'] || keys['ArrowDown'] ? -1 : 0) - joyR.y;
+
+      yaw += turn * (isShahed ? 1.8 : 2.5) * dt;
+      pitch = Math.max(-0.5, Math.min(0.5, alt * 0.4));
+
+      const speed = isShahed ? 42 : 24;
+      const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+      const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+
+      if (isShahed) {
+        dronePos.addScaledVector(fwd, speed * dt);
+        dronePos.y += alt * 18 * dt;
+      } else {
+        dronePos.addScaledVector(fwd, -moveZ * speed * dt);
+        dronePos.addScaledVector(right, moveX * speed * dt);
+        dronePos.y += alt * 14 * dt;
+      }
+
+      if (engineGain && engineOsc) {
+        engineGain.gain.value = muted ? 0 : (isShahed ? 0.05 : 0.035);
+        engineOsc.frequency.value = isShahed ? 68 + Math.abs(alt) * 15 : 130 + Math.hypot(moveX, moveZ) * 80;
+      }
+
+      const activeMesh = isShahed ? shahedMesh : fpvMesh;
+      activeMesh.position.copy(dronePos);
+      activeMesh.rotation.set(pitch, yaw, -moveX * 0.25);
+      activeMesh.userData.rotors.forEach(r => { r.rotation.y += 28 * dt; r.rotation.z += isShahed ? 28 * dt : 0; });
+
+      // Camera follow
+      const camBack = isShahed ? 9 : 5.5;
+      const camUp = isShahed ? 3.5 : 2.4;
+      camera.position.lerp(dronePos.clone().addScaledVector(fwd, -camBack).add(new THREE.Vector3(0, camUp, 0)), 0.16);
+      camera.lookAt(dronePos.clone().addScaledVector(fwd, 8));
+
+      // Ground collision
+      if (dronePos.y <= 0.6) {
+        dronePos.y = 0.6;
+        triggerCrash(dronePos.clone(), new THREE.Vector3(0, 1, 0), isShahed);
+      }
+
+      // Building collisions
+      for (const b of buildings) {
+        if (dronePos.x > b.minX - 0.8 && dronePos.x < b.maxX + 0.8 &&
+            dronePos.z > b.minZ - 0.8 && dronePos.z < b.maxZ + 0.8 &&
+            dronePos.y < b.maxY + 0.6) {
+          const n = new THREE.Vector3(0, 1, 0);
+          if (dronePos.y < b.maxY - 0.8) {
+            const dx1 = Math.abs(dronePos.x - b.minX), dx2 = Math.abs(b.maxX - dronePos.x);
+            const dz1 = Math.abs(dronePos.z - b.minZ), dz2 = Math.abs(b.maxZ - dronePos.z);
+            const m = Math.min(dx1, dx2, dz1, dz2);
+            if (m === dx1) n.set(-1, 0, 0);
+            else if (m === dx2) n.set(1, 0, 0);
+            else if (m === dz1) n.set(0, 0, -1);
+            else n.set(0, 0, 1);
+          }
+          triggerCrash(dronePos.clone(), n, isShahed);
+          break;
+        }
+      }
+
+      // Tank / Soldier direct hit
+      tanks.forEach(t => {
+        if (dronePos.distanceTo(t.mesh.position.clone().add(new THREE.Vector3(0, 1.4, 0))) < 3.4) {
+          triggerCrash(dronePos.clone(), new THREE.Vector3(0, 1, 0), isShahed);
+        }
+      });
+      soldiers.forEach(s => {
+        const d = dronePos.distanceTo(s.mesh.position);
+        if (d < 2.1) triggerCrash(dronePos.clone(), new THREE.Vector3(0, 1, 0), isShahed);
+        if (s.shooter && d < 65) {
+          s.cooldown -= dt;
+          if (s.cooldown <= 0) {
+            s.cooldown = 1.4 + Math.random();
+            playShot();
+            const tr = new THREE.Mesh(new THREE.SphereGeometry(0.18, 6, 6), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+            tr.position.copy(s.mesh.position).add(new THREE.Vector3(0, 1.5, 0));
+            const dir = dronePos.clone().sub(tr.position).normalize().multiplyScalar(48);
+            scene.add(tr);
+            tracers.push({ mesh: tr, vel: dir, life: 1.6 });
+          }
+        }
+      });
+    }
+  }
+  renderer.render(scene, camera);
+}
+updateUI();
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
